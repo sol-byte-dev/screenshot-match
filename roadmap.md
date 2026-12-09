@@ -1,3 +1,3 @@
 # Current work
-- [x] Replace the allocation card with the fictional project directory and sample overview.
-- [x] Connect search, tabs, and sorting; check their behavior and phone layout.
+- [x] Reshape the front page to the supplied checker screenshots using the GENESIS palette.
+- [x] Verify mobile readability and preserve directory interactions.
