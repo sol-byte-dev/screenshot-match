@@ -33,3 +33,5 @@ use the editor.
 - Keep the GENESIS presentation in one exported `src/components/genesis-preview.tsx` module with configurable sample-data props; the home route only hosts it, so the design can be reused independently.
 - Use semantic color and font tokens in `src/styles.css` and Tailwind classes in the preview; centralized tokens keep the dark theme consistent.
 - The preview contains no wallet SDK, connection, transactions, or simulated claim stages; controls must not imply real wallet actions.
+- Keep directory search, tabs, and value sorting in the home route's validated URL parameters and pass them as controlled props, so reloads preserve the view.
+- Only fictional sample projects are included; project detail controls explain sample values and never represent wallet eligibility or claim execution.

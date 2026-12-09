@@ -1,88 +1,111 @@
 import { useEffect, useState } from "react";
-import { ArrowDownLeft, ArrowUpRight, ChevronDown, CircleHelp, Code2, Eye, Layers3, LockKeyhole, Sparkles, Wallet } from "lucide-react";
+import { ArrowUpRight, ArrowDownUp, ChevronDown, CircleHelp, Eye, LockKeyhole, Search, X, FolderOpen } from "lucide-react";
 
+export interface DirectoryProject {
+  name: string;
+  ticker: string;
+  round: string;
+  value: number;
+  ath: number;
+  progress: number;
+  featured: boolean;
+  tone: "primary" | "secondary" | "chart-1" | "chart-2" | "chart-4";
+}
 export interface GenesisPreviewProps {
-  stats?: { solClaimed: string; walletsClaimed: string };
-  countdown?: { d: string; h: string; m: string; s: string };
-  claims?: { address: string; amount: string; age: string }[];
+  projects?: DirectoryProject[];
+  claimNow?: string;
+  claimedTotal?: string;
+  athValue?: string;
+  missedValue?: string;
+  activeTab?: "yours" | "claimed" | "all";
+  sortMode?: "claim" | "ath";
+  query?: string;
+  onQueryChange?: (query: string) => void;
+  onSortToggle?: () => void;
+  onTabChange?: (tab: "yours" | "claimed" | "all") => void;
 }
 
-const sampleClaims = [
-  { address: "7xKq…9fLm", amount: "0.842", age: "12s ago" },
-  { address: "3nPz…8wRt", amount: "1.256", age: "28s ago" },
-  { address: "9dVb…2kHs", amount: "0.391", age: "41s ago" },
-  { address: "5mJc…6pXn", amount: "2.104", age: "56s ago" },
-  { address: "8aFw…4tQe", amount: "0.678", age: "1m ago" },
-  { address: "2rLs…7vBg", amount: "1.532", age: "2m ago" },
-];
+const projectDefinitions = [
+  ["Vaultline", "VLT", "Season 2 Vault Boost"], ["Perigee", "PRG", "Genesis Trading"],
+  ["Northwind", "NWD", "LP Migration"], ["Tessellate", "TSL", "Epoch 3"],
+  ["Halcyon", "HLC", "Stake Drop"], ["Basalt", "BSL", "Tokenized Yield"],
+  ["Quorum", "QRM", "Delegate Round"], ["Meridian", "MRD", "Basket Launch"],
+  ["Kestrel", "KSTL", "Vault Series 1"], ["Cadence", "CDN", "Merchant Drop"],
+  ["Stratus", "STRT", "Node Rewards"], ["Lodestone", "LDST", "Supply Round"],
+  ["Saltbox", "SLTB", "Allocation Pass"], ["Anvil", "ANVL", "Epoch 2"],
+  ["Emberline", "EMBR", "Season Pass"], ["Kilnstone", "KLN", "Validator Drop"],
+] as const;
+const tones = ["primary", "secondary", "chart-2", "chart-1", "chart-4"] as const;
+export const sampleProjects: DirectoryProject[] = projectDefinitions.map(([name, ticker, round], i) => ({
+  name, ticker, round, value: [840, 960, 540][i] ?? 0,
+  ath: [1480, 1620, 1080][i] ?? 180 + i * 90,
+  progress: [24, 62, 38, 17, 81, 46, 32, 58, 12, 74, 29, 66, 43, 91, 35, 53][i] ?? 0,
+  featured: i < 3, tone: tones[i % tones.length] ?? "primary",
+}));
 
+export function filterProjects(projects: DirectoryProject[], query: string, tab: string, sort: string) {
+  if (tab === "claimed") return [];
+  const term = query.trim().toLowerCase();
+  const filtered = projects.filter(p => `${p.name} ${p.ticker}`.toLowerCase().includes(term));
+  return sort === "ath" ? [...filtered].sort((a, b) => b.ath - a.ath) : filtered;
+}
+const money = (value: number) => `$${value.toLocaleString("en-US")}`;
+const toneClasses = {
+  primary: "border-primary/20 bg-primary/10 text-primary",
+  secondary: "border-secondary/20 bg-secondary/10 text-secondary",
+  "chart-1": "border-chart-1/20 bg-chart-1/10 text-chart-1",
+  "chart-2": "border-chart-2/20 bg-chart-2/10 text-chart-2",
+  "chart-4": "border-chart-4/20 bg-chart-4/10 text-chart-4",
+};
 const faqs = [
-  { question: "How does the claim work?", answer: "This is a visual concept of a snapshot-based allocation page. Wallet eligibility and claiming are not connected in this preview. No transaction is created or signed." },
-  { question: "Will this move my wallet balance?", answer: "No. This preview cannot access your wallet, move funds, or close token accounts. A legitimate allocation claim should clearly explain any transaction before you approve it." },
+  { question: "How does the claim work?", answer: "This directory is a design preview. All projects are fictional and all amounts are sample data. It does not check eligibility, connect wallets, or offer claims." },
+  { question: "Will this move my wallet balance?", answer: "No. This preview cannot access your wallet, move funds, or close token accounts. No signatures or transactions are requested." },
   { question: "How much is the fee?", answer: "There are no fees in this preview. Any future live version must show its actual network fees and transaction details before asking for approval." },
-  { question: "What happens after the timer?", answer: "The timer is a static design example, not a live deadline. All allocation figures and recent activity shown here are illustrative." },
+  { question: "What do the values mean?", answer: "At claim and ATH (all-time high) values are illustrative comparisons, not market prices or available allocations. The Claimed tab stays empty because this directory does not process transactions." },
 ];
 
-function GenesisMark({ large = false }: { large?: boolean }) {
-  return <span aria-hidden="true" className={large ? "genesis-mark genesis-mark-large" : "genesis-mark"}><span /><span /><span /></span>;
-}
-
-export function GenesisPreview({
-  stats = { solClaimed: "128,492.86", walletsClaimed: "24,817" },
-  countdown = { d: "02", h: "14", m: "38", s: "09" },
-  claims = sampleClaims,
-}: GenesisPreviewProps) {
+export function GenesisPreview({ projects = sampleProjects, claimNow = "$2,340", claimedTotal = "$252K", athValue = "$4,180", missedValue = "$1,120", activeTab = "yours", sortMode = "claim", query = "", onQueryChange, onSortToggle, onTabChange }: GenesisPreviewProps) {
   const [openFaq, setOpenFaq] = useState<number | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
   useEffect(() => { setReady(true); }, []);
-
+  const visible = filterProjects(projects, query, activeTab, sortMode);
   return (
     <div className="relative min-h-screen overflow-hidden bg-background text-foreground">
       <div aria-hidden="true" className="pointer-events-none absolute -left-52 -top-44 h-[700px] w-[700px] rounded-full bg-secondary/8 blur-[140px]" />
       <div aria-hidden="true" className="pointer-events-none absolute -right-80 top-[550px] h-[800px] w-[800px] rounded-full bg-primary/5 blur-[150px]" />
       <main className="relative mx-auto max-w-[560px] px-5 pb-10 pt-9 sm:px-0 sm:pt-14">
         <header className="mb-9 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3"><GenesisMark /><span className="font-display text-xl font-bold tracking-[0.18em]">GENESIS</span></div>
-          <span className="flex items-center gap-2 rounded-full border border-border bg-card px-3 py-2 text-[10px] font-medium text-muted-foreground"><span className="h-1.5 w-1.5 rounded-full bg-primary" />Mainnet Beta <span className="text-muted-foreground/60">· preview</span></span>
+          <div className="flex items-center gap-3"><span aria-hidden="true" className="genesis-mark"><span /><span /><span /></span><span className="font-display text-xl font-bold tracking-[0.18em]">GENESIS</span></div>
+          <span className="flex items-center gap-2 rounded-full border border-border bg-card px-3 py-2 text-[10px] text-muted-foreground"><span className="h-1.5 w-1.5 rounded-full bg-primary" />Mainnet Beta · preview</span>
         </header>
-
-        <div className="mb-5 flex items-center justify-between gap-3 rounded-xl border border-secondary/20 bg-secondary/5 px-4 py-3 text-[11px] text-muted-foreground">
-          <span className="flex items-center gap-2"><Eye size={14} className="text-secondary" />Design preview · no live transactions</span>
-          <span className="micro-label hidden text-secondary sm:inline">CONCEPT 01</span>
-        </div>
-        <div id="boot-error" hidden>Scripts did not load. Check your connection and reload.</div>
-
-        <section aria-label="Sample statistics" className="mb-5 grid grid-cols-2 gap-3">
-          <div className="rounded-2xl border border-border bg-card p-5"><div className="mb-3 flex items-center justify-between"><span className="micro-label text-muted-foreground">SOL claimed</span><Layers3 size={14} className="text-muted-foreground/60" /></div><p className="font-display text-[22px] font-medium tracking-tight tabular-nums sm:text-[29px]">{stats.solClaimed}<span className="ml-1.5 hidden text-[11px] font-normal text-muted-foreground sm:inline">SOL</span></p><p className="mt-2 flex items-center gap-1 text-[10px] text-primary"><ArrowUpRight size={12} />Illustrative total</p></div>
-          <div className="rounded-2xl border border-border bg-card p-5"><div className="mb-3 flex items-center justify-between"><span className="micro-label text-muted-foreground">Wallets claimed</span><Wallet size={14} className="text-muted-foreground/60" /></div><p className="font-display text-[25px] font-medium tracking-tight tabular-nums sm:text-[29px]">{stats.walletsClaimed}</p><p className="mt-2 text-[10px] text-muted-foreground">Sample community activity</p></div>
+        <div className="mb-8 flex items-center gap-2 rounded-xl border border-secondary/20 bg-secondary/5 px-4 py-3 text-[11px] text-muted-foreground"><Eye size={14} className="shrink-0 text-secondary" />Fictional project directory · sample data only</div>
+        <section aria-labelledby="directory-heading">
+          <div className="micro-label mb-3 flex items-center gap-2 text-secondary"><span className="h-1 w-1 rounded-full bg-secondary" />Airdrop checker <span className="text-muted-foreground">/ design concept</span></div>
+          <h1 id="directory-heading" className="font-display text-[38px] font-semibold leading-[1.12] tracking-[-0.055em] sm:text-[50px]">$14.1M <span className="text-muted-foreground/45">/ $14.2M</span><span className="mt-1 block text-[28px] font-normal tracking-[-0.03em] text-muted-foreground sm:text-[34px]">unclaimed <span className="text-[10px] tracking-normal">· illustrative</span></span></h1>
+          <p className="mt-5 text-[12px] leading-6 text-muted-foreground">Explore the Solana airdrop directory concept —<br className="sm:hidden" /> <span className="text-primary">{projects.length} fictional projects</span> · no wallets checked</p>
+          <div aria-label="Sample overview" className="mb-6 mt-6 grid grid-cols-4 overflow-hidden rounded-xl border border-border bg-card/70">
+            {[["Claim now", claimNow], ["Claimed", claimedTotal], ["ATH value", athValue], ["Missed", missedValue]].map(([label, value], i) => <div key={label} className="min-w-0 border-r border-border px-2 py-4 last:border-0 sm:px-4"><p className="micro-label text-[8px] text-muted-foreground">{label}</p><p className={`mt-2 font-display text-[16px] font-semibold sm:text-[20px] ${i === 0 ? 'text-primary' : 'text-foreground'}`}>{value}</p><p className="mt-1 text-[8px] text-muted-foreground/70">{i === 1 ? '2% · sample' : 'Sample value'}</p></div>)}
+          </div>
         </section>
-
-        <section aria-labelledby="allocation-heading" className="relative overflow-hidden rounded-[20px] border border-border bg-card px-6 pb-6 pt-8 sm:px-8">
-          <div aria-hidden="true" className="absolute -right-12 -top-24 h-64 w-64 rounded-full bg-secondary/10 blur-3xl" />
-          <div className="relative mb-7 flex items-start justify-between"><span className="micro-label rounded-md border border-secondary/20 bg-secondary/10 px-2.5 py-1.5 text-secondary">Season 01 · Solana</span><span className="micro-label pt-1.5 text-muted-foreground/60">Allocation portal</span></div>
-          <div className="relative mb-7 flex h-[116px] items-center justify-center" aria-hidden="true"><div className="orbital-ring absolute h-[116px] w-[116px] rounded-full border border-primary/10" /><div className="absolute h-[88px] w-[88px] rounded-full border border-primary/15 bg-primary/5 shadow-[0_0_50px_var(--mark-glow)]" /><GenesisMark large /><Sparkles size={15} className="absolute left-[calc(50%+58px)] top-3 text-secondary/70" /><span className="absolute bottom-3 left-[calc(50%-67px)] h-1 w-1 rounded-full bg-primary/60" /></div>
-          <h1 id="allocation-heading" className="text-center font-display text-[30px] font-semibold leading-tight tracking-[-0.045em] sm:text-[34px]">Your next chapter <span className="text-primary">starts here.</span></h1>
-          <p className="mx-auto mb-7 mt-3 max-w-[365px] text-center text-[13px] leading-[1.8] text-muted-foreground">A new season. A shared beginning.<br />Explore the GENESIS snapshot allocation experience.</p>
-          <button id="btn-connect" disabled aria-describedby="preview-note" className="flex w-full cursor-not-allowed items-center justify-center gap-2.5 rounded-xl bg-primary py-4 text-[13px] font-bold text-primary-foreground"><Wallet size={17} />Connect Wallet<ArrowUpRight size={16} className="ml-1" /></button>
-          <p id="preview-note" className="mt-3 text-center text-[10px] text-muted-foreground">Wallet connection is disabled in this design preview.</p>
-          <div className="mt-5 flex items-center justify-center gap-4 text-[10px] text-muted-foreground/75"><span>Phantom</span><span className="h-0.5 w-0.5 rounded-full bg-muted-foreground/50" /><span>Solflare</span><span className="h-0.5 w-0.5 rounded-full bg-muted-foreground/50" /><span>Backpack</span></div>
-          <div className="mb-4 mt-7 border-t border-border" />
-          <div className="mb-4 flex items-center justify-between"><span className="micro-label text-muted-foreground">Season countdown</span><span className="text-[9px] text-muted-foreground/65">STATIC EXAMPLE</span></div>
-          <div className="grid grid-cols-4 gap-2.5">{([['d', 'Days'], ['h', 'Hrs'], ['m', 'Min'], ['s', 'Sec']] as const).map(([key, label]) => <div key={key} className="rounded-xl border border-border bg-background/55 py-3 text-center"><div className="font-display text-[23px] font-medium tabular-nums">{countdown[key]}</div><div className="micro-label mt-1 text-[8px] text-muted-foreground">{label}</div></div>)}</div>
-          <p className="mt-4 flex items-center justify-center gap-1.5 text-[9px] text-muted-foreground/70"><LockKeyhole size={10} />No wallet access. No signatures. No funds moved.</p>
+        <form onSubmit={e => e.preventDefault()} role="search" className="mb-5 flex items-center gap-2 rounded-xl border border-border bg-card p-1.5"><Search size={15} className="ml-2 shrink-0 text-muted-foreground" /><input aria-label="Search projects" placeholder="Search project or ticker" value={query} onChange={e => onQueryChange?.(e.target.value)} className="min-w-0 flex-1 bg-transparent py-2 text-[12px] text-foreground outline-hidden placeholder:text-muted-foreground focus-visible:outline-1 focus-visible:outline-primary" />{query && <button type="button" aria-label="Clear search" onClick={() => onQueryChange?.('')} className="rounded-lg p-2 text-muted-foreground hover:text-primary"><X size={14} /></button>}<button type="submit" className="rounded-lg bg-primary px-3 py-2 text-[10px] font-semibold text-primary-foreground">Browse</button></form>
+        <div className="mb-2 flex items-center justify-between gap-2 border-b border-border"><div role="tablist" aria-label="Project views" className="flex gap-5">{(['yours', 'claimed', 'all'] as const).map(tab => <button key={tab} role="tab" aria-selected={activeTab === tab} onClick={() => onTabChange?.(tab)} data-hydrated={ready ? 'true' : 'false'} className={`relative py-3 text-[12px] capitalize ${activeTab === tab ? 'text-foreground after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:bg-primary' : 'text-muted-foreground hover:text-foreground'}`}>{tab}</button>)}</div><button onClick={onSortToggle} aria-label="Toggle value sorting" className="flex items-center gap-1.5 text-[9px] text-muted-foreground"><ArrowDownUp size={12} /><span className={sortMode === 'claim' ? 'text-foreground' : ''}>At claim</span><span>/</span><span className={sortMode === 'ath' ? 'text-primary' : ''}>ATH value</span></button></div>
+        <div className="mb-2 flex items-center justify-between text-[9px] text-muted-foreground"><span>{activeTab === 'yours' ? 'Yours · sample view, not wallet-linked' : activeTab === 'all' ? 'All fictional projects' : 'No transactions in this preview'}</span><span>{visible.length} projects</span></div>
+        <section aria-label="Project directory">
+          {visible.map(p => <article key={p.ticker} data-testid="project-row" className="border-b border-border">
+            <div className="grid grid-cols-[minmax(0,1fr)_auto_34px] items-center gap-2 py-4 sm:grid-cols-[minmax(0,1fr)_90px_70px_36px] sm:gap-4">
+              <div className="flex min-w-0 items-center gap-2.5"><span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border font-display text-[9px] font-bold ${toneClasses[p.tone]}`}>{p.ticker}</span><div className="min-w-0"><h2 className="truncate text-[13px] font-semibold">{p.name}</h2><p className="mt-0.5 truncate text-[10px] text-muted-foreground">{p.round}</p></div></div>
+              <div className="hidden sm:block"><div className="h-1 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full bg-primary/55" style={{ width: `${Math.max(0, Math.min(100, p.progress))}%` }} /></div><p className="mt-1.5 text-[8px] text-muted-foreground">{p.progress}% · sample</p></div>
+              <div className="text-right"><p className={`font-display text-[13px] font-medium tabular-nums ${p.featured ? 'text-primary' : 'text-muted-foreground'}`}>{sortMode === 'ath' ? money(p.ath) : p.value > 0 ? money(p.value) : '—'}</p><p className="mt-1 text-[8px] text-muted-foreground">Sample</p></div>
+              <button aria-label={`View ${p.name} details`} aria-expanded={selected === p.ticker} onClick={() => setSelected(selected === p.ticker ? null : p.ticker)} className="flex h-9 w-9 items-center justify-center rounded-lg border border-border bg-card text-muted-foreground transition-colors hover:border-primary/30 hover:text-primary"><Eye size={14} /></button>
+            </div>
+            {selected === p.ticker && <div className="mb-4 rounded-xl border border-secondary/15 bg-secondary/5 p-4 text-[11px] leading-6 text-muted-foreground"><span className="font-medium text-foreground">{p.name} is a fictional project.</span> This {p.round.toLowerCase()} entry is for layout demonstration only. Sample at-claim value: {money(p.value)}. Sample ATH value: {money(p.ath)}. No eligibility check or claim is available.</div>}
+          </article>)}
+          {visible.length === 0 && <div className="rounded-xl border border-dashed border-border py-12 text-center"><FolderOpen size={25} className="mx-auto mb-3 text-muted-foreground" /><h2 className="font-display text-[16px]">{activeTab === 'claimed' ? 'Nothing claimed yet' : 'No projects found'}</h2><p className="mt-2 text-[11px] text-muted-foreground">{activeTab === 'claimed' ? 'This directory does not process claims or transactions.' : 'Try another project name or ticker.'}</p></div>}
         </section>
-
-        <section aria-labelledby="claims-heading" className="mt-8">
-          <div className="mb-4 flex items-center justify-between"><h2 id="claims-heading" className="font-display text-[15px] font-medium">Recent claims</h2><span className="micro-label flex items-center gap-1.5 text-muted-foreground"><span className="h-1 w-1 rounded-full bg-secondary" />Sample data</span></div>
-          <div className="overflow-hidden rounded-2xl border border-border bg-card/70">{claims.slice(0, 6).map((claim, i) => <div key={`${claim.address}-${i}`} className="flex items-center gap-3 border-b border-border px-4 py-3.5 last:border-b-0 sm:px-5"><span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-primary/10 bg-primary/5 text-primary"><ArrowDownLeft size={13} /></span><span className="min-w-0 flex-1 font-mono text-[11px] text-muted-foreground">{claim.address}</span><span className="font-mono text-[11px] text-primary">+{claim.amount} SOL</span><span className="w-12 text-right text-[10px] text-muted-foreground/65">{claim.age}</span></div>)}</div>
-        </section>
-
-        <div className="my-7 grid grid-cols-3 gap-2 text-center text-[9px] text-muted-foreground"><span className="flex items-center justify-center gap-1.5"><Eye size={12} />Design only</span><span className="flex items-center justify-center gap-1.5"><LockKeyhole size={12} />No transactions</span><span className="flex items-center justify-center gap-1.5"><Code2 size={12} />Sample snapshot</span></div>
-        <section aria-labelledby="faq-heading" className="border-t border-border pt-6">
-          <div className="mb-4 flex items-center gap-2"><CircleHelp size={15} className="text-muted-foreground" /><h2 id="faq-heading" className="font-display text-[15px] font-medium">A little more clarity.</h2></div>
-          <div>{faqs.map((faq, i) => <div key={faq.question} className="border-b border-border"><button type="button" aria-expanded={openFaq === i} aria-controls={`faq-${i}`} onClick={() => setOpenFaq(openFaq === i ? null : i)} data-hydrated={ready ? 'true' : 'false'} className="flex w-full items-center justify-between gap-4 py-4 text-left text-[12px] text-foreground/85 transition-colors hover:text-primary focus-visible:rounded-md focus-visible:outline-2 focus-visible:outline-primary"><span>{faq.question}</span><ChevronDown size={14} className={`shrink-0 text-muted-foreground transition-transform ${openFaq === i ? 'rotate-180' : ''}`} /></button><div id={`faq-${i}`} hidden={openFaq !== i} className="pb-4 pr-5 text-[12px] leading-6 text-muted-foreground">{faq.answer}</div></div>)}</div>
-        </section>
-        <footer className="mt-8 flex items-center justify-between text-[10px] text-muted-foreground/60"><span>Genesis Labs <span className="mx-1.5">·</span> Season 01</span><span className="flex items-center gap-1.5">Built for a new beginning<ArrowUpRight size={11} /></span></footer>
+        <div className="my-7 flex items-center justify-center gap-6 text-[9px] text-muted-foreground"><span className="flex items-center gap-1.5"><Eye size={12} />Fictional projects</span><span className="flex items-center gap-1.5"><LockKeyhole size={12} />No wallet access</span></div>
+        <section aria-labelledby="faq-heading" className="border-t border-border pt-6"><div className="mb-4 flex items-center gap-2"><CircleHelp size={15} className="text-muted-foreground" /><h2 id="faq-heading" className="font-display text-[15px] font-medium">A little more clarity.</h2></div>{faqs.map((faq, i) => <div key={faq.question} className="border-b border-border"><button type="button" aria-expanded={openFaq === i} aria-controls={`faq-${i}`} onClick={() => setOpenFaq(openFaq === i ? null : i)} className="flex w-full items-center justify-between gap-4 py-4 text-left text-[12px] text-foreground/85 hover:text-primary"><span>{faq.question}</span><ChevronDown size={14} className={`shrink-0 text-muted-foreground transition-transform ${openFaq === i ? 'rotate-180' : ''}`} /></button><div id={`faq-${i}`} hidden={openFaq !== i} className="pb-4 pr-5 text-[12px] leading-6 text-muted-foreground">{faq.answer}</div></div>)}</section>
+        <footer className="mt-8 flex items-center justify-between text-[10px] text-muted-foreground/60"><span>Genesis Labs · Season 01</span><span className="flex items-center gap-1.5">Built for a new beginning<ArrowUpRight size={11} /></span></footer>
       </main>
     </div>
   );
