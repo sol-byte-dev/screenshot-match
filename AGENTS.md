@@ -28,3 +28,8 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Project conventions
+- Keep the GENESIS presentation in one exported `src/components/genesis-preview.tsx` module with configurable sample-data props; the home route only hosts it, so the design can be reused independently.
+- Use semantic color and font tokens in `src/styles.css` and Tailwind classes in the preview; centralized tokens keep the dark theme consistent.
+- The preview contains no wallet SDK, connection, transactions, or simulated claim stages; controls must not imply real wallet actions.
