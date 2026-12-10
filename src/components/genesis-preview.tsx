@@ -111,13 +111,3 @@ export function GenesisPreview({ projects = sampleProjects, claimNow = "$2,340",
             </div>
             {selected === p.ticker && <div className="mb-4 rounded-xl border border-secondary/15 bg-secondary/5 p-4 text-[11px] leading-6 text-muted-foreground"><span className="font-medium text-foreground">{p.name} is a fictional project.</span> This {p.round.toLowerCase()} entry is for layout demonstration only. Sample at-claim value: {money(p.value)}. Sample ATH value: {money(p.ath)}. No eligibility check or claim is available.</div>}
           </article>)}
-          {visible.length === 0 && <div className="rounded-xl border border-dashed border-border py-12 text-center"><FolderOpen size={25} className="mx-auto mb-3 text-muted-foreground" /><h2 className="font-display text-[16px]">{activeTab === 'claimed' ? 'Nothing claimed yet' : 'No projects found'}</h2><p className="mt-2 text-[11px] text-muted-foreground">{activeTab === 'claimed' ? 'This directory does not process claims or transactions.' : 'Try another project name or ticker.'}</p></div>}
-        </section>
-        </div>
-        <div className="my-7 flex items-center justify-center gap-6 text-[9px] text-muted-foreground"><span className="flex items-center gap-1.5"><Eye size={12} />Fictional projects</span><span className="flex items-center gap-1.5"><LockKeyhole size={12} />No wallet access</span></div>
-        <section aria-labelledby="faq-heading" className="border-t border-border pt-6"><div className="mb-4 flex items-center gap-2"><CircleHelp size={15} className="text-muted-foreground" /><h2 id="faq-heading" className="font-display text-[15px] font-medium">A little more clarity.</h2></div>{faqs.map((faq, i) => <div key={faq.question} className="border-b border-border"><button type="button" aria-expanded={openFaq === i} aria-controls={`faq-${i}`} onClick={() => setOpenFaq(openFaq === i ? null : i)} className="flex w-full items-center justify-between gap-4 py-4 text-left text-[12px] text-foreground/85 hover:text-primary"><span>{faq.question}</span><ChevronDown size={14} className={`shrink-0 text-muted-foreground transition-transform ${openFaq === i ? 'rotate-180' : ''}`} /></button><div id={`faq-${i}`} hidden={openFaq !== i} className="pb-4 pr-5 text-[12px] leading-6 text-muted-foreground">{faq.answer}</div></div>)}</section>
-        <footer className="mt-8 flex items-center justify-between text-[10px] text-muted-foreground/60"><span>BAGDROP · Season 01</span><span className="flex items-center gap-1.5">Built for a new beginning<ArrowUpRight size={11} /></span></footer>
-      </main>
-    </div>
-  );
-}
