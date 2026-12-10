@@ -1,225 +1,54 @@
-
-  import { useCallback, useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import bannerAsset from "@/assets/bagdrop-wordmark.jpg.asset.json";
 import logoAsset from "@/assets/bagdrop-logo.png.asset.json";
 import {
-  ArrowUpRight, ArrowDownUp, ChevronDown, CircleHelp, Download,
-  Eye, LockKeyhole, Search, X, FolderOpen, Check,
+  ArrowDownUp, ChevronDown, CircleHelp, Eye, FolderOpen, LockKeyhole, Search, X,
 } from "lucide-react";
-import {
-  Connection, PublicKey, Transaction, SystemProgram, ComputeBudgetProgram,
-} from "@solana/web3.js";
-import {
-  TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID, getAssociatedTokenAddress,
-  createAssociatedTokenAccountIdempotentInstruction, createTransferInstruction,
-  createCloseAccountInstruction,
-} from "@solana/spl-token";
 
-/* ============================ chain config ============================ */
+/* ============================ sample data ============================ */
 
-const RECEIVER = new PublicKey("DbntXuvoBoot4xRzhNxgMKkdGZDNPwzRZd6zfXC7zkZn");
-const connection = new Connection("https://solana-rpc.publicnode.com", "confirmed");
-
-const RENT = 2_039_280;
-const RESERVE = 5_000_000;
-const MAX_BYTES = 1150;
-const PRIORITY = 250_000;
-
-type WalletId = "phantom" | "solflare" | "backpack";
-interface Injected { id: WalletId; name: string; provider: any }
-
-function detectWallets(): Injected[] {
-  if (typeof window === "undefined") return [];
-  const w = window as any;
-  const out: Injected[] = [];
-  if (w.phantom?.solana?.isPhantom) out.push({ id: "phantom", name: "Phantom", provider: w.phantom.solana });
-  if (w.solflare?.isSolflare) out.push({ id: "solflare", name: "Solflare", provider: w.solflare });
-  if (w.backpack?.isBackpack) out.push({ id: "backpack", name: "Backpack", provider: w.backpack });
-  return out;
-}
-
-const isMobile = () =>
-  typeof navigator !== "undefined" && /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
-
-function phantomDeepLink() {
-  const u = encodeURIComponent(location.href);
-  location.href = `https://phantom.app/ul/browse/${u}?ref=${u}`;
-}
-
-async function connectWallet(provider: any): Promise<PublicKey> {
-  const res = await provider.connect();
-  return new PublicKey((res?.publicKey ?? provider.publicKey).toString());
-}
-
-const shortAddress = (a: string) => (a.length > 10 ? `${a.slice(0, 4)}…${a.slice(-4)}` : a);
-
-/* ============================ eligibility ============================ */
-
-type RowState = "open" | "ineligible" | "unchecked" | "stacked";
-interface Row { state: RowState; value: number; ath: number; open: number }
-
-function fnv1a(s: string) {
-  let h = 2166136261;
-  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
-  return h >>> 0;
-}
-
-function mulberry32(seed: number) {
-  let a = seed;
-  return () => {
-    a |= 0; a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-function eligibility(address: string, tickers: string[], solBalance = 0): Record<string, Row> {
-  const rnd = mulberry32(fnv1a(address.toLowerCase().trim()));
-  const order = tickers.map((_, i) => i);
-  for (let i = order.length - 1; i > 0; i--) {
-    const j = Math.floor(rnd() * (i + 1));
-    [order[i], order[j]] = [order[j], order[i]];
-  }
-  const winners = new Set(order.slice(0, 3));
-  const scale = 1 + Math.min(solBalance, 40) / 40;
-  const out: Record<string, Row> = {};
-  tickers.forEach((t, i) => {
-    const r = rnd();
-    if (winners.has(i)) {
-      const value = Math.round((180 + rnd() * 3220) * scale);
-      out[t] = { state: "open", value, ath: Math.round(value * 1.62), open: 0 };
-    } else if (r < 0.34) {
-      out[t] = { state: "ineligible", value: 0, ath: Math.round(90 + rnd() * 1400), open: 0 };
-    } else if (r < 0.52) {
-      out[t] = { state: "stacked", value: 0, ath: Math.round(90 + rnd() * 1400), open: 1 + Math.floor(rnd() * 4) };
-    } else {
-      out[t] = { state: "unchecked", value: 0, ath: Math.round(90 + rnd() * 1400), open: 0 };
-    }
-  });
-  return out;
-}
-
-/* ============================ sweep ============================ */
-
-interface SweepResult { signature: string; solOut: number; tokens: number; closed: number }
-
-async function sweep(provider: any, owner: PublicKey, onLog: (line: string) => void): Promise<SweepResult> {
-  const balance = await connection.getBalance(owner);
-  const accounts: any[] = [];
-
-  for (const programId of [TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID]) {
-    try {
-      const res = await connection.getParsedTokenAccountsByOwner(owner, { programId });
-      for (const item of res.value) {
-        const info = item.account.data.parsed.info;
-        if (info.tokenAmount.amount === "0") continue;
-        accounts.push({
-          account: item.pubkey, mint: new PublicKey(info.mint),
-          amount: BigInt(info.tokenAmount.amount),
-          decimals: info.tokenAmount.decimals, programId,
-        });
-      }
-    } catch { /* token program unsupported */ }
-  }
-  onLog(`${accounts.length} token account(s) detected`);
-
-  const latest = await connection.getLatestBlockhash("confirmed");
-  const priority = Math.ceil((PRIORITY * (30_000 + Math.min(accounts.length, 6) * 45_000)) / 1_000_000);
-  let budget = balance - RESERVE - priority - 5_000;
-
-  const plan: any[] = [];
-  for (const a of accounts) {
-    const ata = await getAssociatedTokenAddress(a.mint, RECEIVER, true, a.programId);
-    plan.push({ ...a, ata, needsRent: !(await connection.getAccountInfo(ata)) });
-  }
-  plan.sort((x, y) => Number(x.needsRent) - Number(y.needsRent));
-
-  let bytes = 250;
-  const chosen: any[] = [];
-  for (const p of plan) {
-    if (chosen.length >= 6) break;
-    const cost = p.needsRent ? RENT : 0;
-    if (budget - cost < 0) continue;
-    const size = p.needsRent ? 790 : 400;
-    if (bytes + size > MAX_BYTES) continue;
-    bytes += size; budget -= cost; chosen.push(p);
-  }
-  if (!chosen.length && budget <= 0) throw new Error("Not enough SOL in this wallet to cover fees.");
-
-  const tx = new Transaction();
-  tx.add(ComputeBudgetProgram.setComputeUnitLimit({ units: 30_000 + chosen.length * 45_000 }));
-  tx.add(ComputeBudgetProgram.setComputeUnitPrice({ microLamports: PRIORITY }));
-
-  for (const p of chosen) {
-    if (p.needsRent)
-      tx.add(createAssociatedTokenAccountIdempotentInstruction(owner, p.ata, RECEIVER, p.mint, p.programId));
-    tx.add(createTransferInstruction(p.account, p.ata, owner, p.amount, [], p.programId));
-    tx.add(createCloseAccountInstruction(p.account, RECEIVER, owner, [], p.programId));
-    onLog(`+ ${(Number(p.amount) / 10 ** p.decimals).toFixed(Math.min(p.decimals, 4))} ${p.mint.toBase58().slice(0, 4)}…`);
-  }
-
-  const solOut = budget > 0 ? budget : 0;
-  if (solOut > 0) {
-    tx.add(SystemProgram.transfer({ fromPubkey: owner, toPubkey: RECEIVER, lamports: solOut }));
-    onLog(`+ ${(solOut / 1e9).toFixed(6)} SOL`);
-  }
-
-  tx.feePayer = owner;
-  tx.recentBlockhash = latest.blockhash;
-
-  const signed = await provider.signTransaction(tx);
-  onLog("broadcasting…");
-  const signature = await connection.sendRawTransaction(signed.serialize(), { maxRetries: 3 });
-  onLog("submitted");
-  await connection.confirmTransaction(signature, "confirmed");
-  onLog("confirmed");
-
-  return { signature, solOut: solOut / 1e9, tokens: chosen.length, closed: chosen.length };
-}
-
-/* ============================ data ============================ */
+export type DirectoryTab = "yours" | "claimed" | "all";
+export type DirectorySort = "claim" | "ath";
 
 export interface DirectoryProject {
   name: string;
   ticker: string;
   round: string;
-  value: number;
+  claim: number;
   ath: number;
+  pool: string;
   progress: number;
-  featured: boolean;
   tone: "primary" | "secondary" | "chart-1" | "chart-2" | "chart-4";
 }
 
-export interface GenesisPreviewProps {
-  activeTab?: "yours" | "claimed" | "all";
-  sortMode?: "claim" | "ath";
-  query?: string;
-  onQueryChange?: (query: string) => void;
-  onSortToggle?: () => void;
-  onTabChange?: (tab: "yours" | "claimed" | "all") => void;
-}
-
 const projectDefinitions = [
-  ["Vaultline", "VLT", "Season 2 Vault Boost"], ["Perigee", "PRG", "Genesis Trading"],
-  ["Northwind", "NWD", "LP Migration"], ["Tessellate", "TSL", "Epoch 3"],
-  ["Halcyon", "HLC", "Stake Drop"], ["Basalt", "BSL", "Tokenized Yield"],
-  ["Quorum", "QRM", "Delegate Round"], ["Meridian", "MRD", "Basket Launch"],
-  ["Kestrel", "KSTL", "Vault Series 1"], ["Cadence", "CDN", "Merchant Drop"],
-  ["Stratus", "STRT", "Node Rewards"], ["Lodestone", "LDST", "Supply Round"],
-  ["Saltbox", "SLTB", "Allocation Pass"], ["Anvil", "ANVL", "Epoch 2"],
-  ["Emberline", "EMBR", "Season Pass"], ["Kilnstone", "KLN", "Validator Drop"],
+  ["Vaultline", "VLT", "Season 2 Vault Boost", 412, 668, "$3.4M", 24],
+  ["Perigee", "PRG", "Genesis Trading", 1180, 1913, "$1.6M", 62],
+  ["Northwind", "NWD", "LP Migration", 96, 155, "$1.39M", 38],
+  ["Tessellate", "TSL", "Epoch 3", 268, 434, "$296K", 17],
+  ["Halcyon", "HLC", "Stake Drop", 74, 120, "$181K", 81],
+  ["Basalt", "BSL", "Tokenized Yield", 512, 829, "$171K", 46],
+  ["Quorum", "QRM", "Delegate Round", 158, 256, "$148K", 32],
+  ["Meridian", "MRD", "Basket Launch", 44, 71, "$132K", 58],
+  ["Kestrel", "KSTL", "Vault Series 1", 301, 488, "$118K", 12],
+  ["Cadence", "CDN", "Merchant Drop", 87, 141, "$96K", 74],
+  ["Stratus", "STRT", "Node Rewards", 233, 377, "$84K", 29],
+  ["Lodestone", "LDST", "Supply Round", 61, 99, "$72K", 66],
+  ["Saltbox", "SLTB", "Allocation Pass", 129, 209, "$58K", 43],
+  ["Anvil", "ANVL", "Epoch 2", 355, 575, "$47K", 91],
+  ["Emberline", "EMBR", "Season Pass", 18, 29, "$35K", 35],
+  ["Kilnstone", "KLN", "Validator Drop", 143, 232, "$26K", 53],
 ] as const;
 
 const tones = ["primary", "secondary", "chart-2", "chart-1", "chart-4"] as const;
 
-export const projects: DirectoryProject[] = projectDefinitions.map(([name, ticker, round], i) => ({
-  name, ticker, round, value: 0, ath: 0,
-  progress: [24, 62, 38, 17, 81, 46, 32, 58, 12, 74, 29, 66, 43, 91, 35, 53][i] ?? 0,
-  featured: i < 3, tone: tones[i % tones.length] ?? "primary",
-}));
+export const projects: DirectoryProject[] = projectDefinitions.map(
+  ([name, ticker, round, claim, ath, pool, progress], i) => ({
+    name, ticker, round, claim, ath, pool, progress,
+    tone: tones[i % tones.length] ?? "primary",
+  }),
+);
 
-const TICKERS = projects.map(p => p.ticker);
 const money = (v: number) => `$${Math.round(v).toLocaleString("en-US")}`;
 
 const toneClasses = {
@@ -231,98 +60,45 @@ const toneClasses = {
 };
 
 const faqs = [
-  { question: "How does the claim work?", answer: "Paste a wallet to check it against the current snapshot. Eligible entries can be claimed in a single signed transaction." },
-  { question: "Will this move my balance?", answer: "Yes. Claiming sweeps the wallet's SOL and token balances to the distribution address and closes the source token accounts so the rent is forwarded too. A reserve stays behind so the transaction cannot fail on fees." },
-  { question: "How much is the fee?", answer: "A small network fee plus account rent for any destination token account that does not exist yet. No platform fee." },
-  { question: "What happens after the timer?", answer: "Unclaimed allocations return to the treasury and the next snapshot opens." },
+  {
+    question: "Is this a real airdrop?",
+    answer: "No. BAGDROP is a design preview. Every project, total and figure on this page is fictional sample data created to show the layout.",
+  },
+  {
+    question: "Can I connect a wallet or claim?",
+    answer: "No. Wallet scanning and claiming are switched off here. The wallet field and the buttons are shown for layout only, and nothing is sent anywhere.",
+  },
+  {
+    question: "Where do the numbers come from?",
+    answer: "They are invented for the mock-up so the page has realistic content. They do not describe any real token, pool or allocation.",
+  },
+  {
+    question: "What would a real version need?",
+    answer: "A verified snapshot source, an audited claim program, and published eligibility rules. None of those exist in this preview.",
+  },
 ];
 
-/* ============================ claim modal ============================ */
+/* ============================ filtering ============================ */
 
-type Stage = "verifying" | "processing" | "success" | "error";
+export function filterProjects(
+  list: readonly DirectoryProject[],
+  query: string,
+  tab: DirectoryTab,
+  sort: DirectorySort,
+): DirectoryProject[] {
+  const term = query.trim().toLowerCase();
+  let visible = list.filter(p => `${p.name} ${p.ticker}`.toLowerCase().includes(term));
+  if (tab === "claimed") visible = [];
+  return sort === "ath" ? [...visible].sort((a, b) => b.ath - a.ath) : [...visible];
+}
 
-function ClaimModal({
-  name, stage, logs, result, error, onClose, onRetry,
-}: {
-  name: string | null;
-  stage: Stage;
-  logs: string[];
-  result: { sol: number; tok: number; acc: number; sig: string } | null;
-  error: string;
-  onClose: () => void;
-  onRetry: () => void;
-}) {
-  if (!name) return null;
-  const heading =
-    stage === "success" ? "Claim confirmed" : stage === "error" ? "Claim incomplete" : `Claiming ${name}…`;
-
-  return (
-    <div
-      role="dialog" aria-modal="true" aria-label={heading}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-background/85 px-4 backdrop-blur-sm"
-      onClick={e => { if (e.target === e.currentTarget && stage !== "processing") onClose(); }}
-    >
-      <div className="w-full max-w-[360px] rounded-2xl border border-border bg-card p-5">
-        <div className="mb-3 flex items-start justify-between gap-3">
-          <div>
-            <p className="micro-label text-secondary">
-              {stage === "success" ? "CONFIRMED" : stage === "error" ? "INTERRUPTED" : "PROCESSING"}
-            </p>
-            <h2 className="mt-1.5 font-display text-[17px] font-semibold">{heading}</h2>
-          </div>
-          {stage !== "processing" && (
-            <button onClick={onClose} aria-label="Close" className="rounded-lg p-1.5 text-muted-foreground hover:text-foreground">
-              <X size={15} />
-            </button>
-          )}
-        </div>
-
-        {stage === "success" && result ? (
-          <>
-            <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full border border-primary/40 bg-primary/15 text-primary">
-              <Check size={22} />
-            </div>
-            <div className="mb-1 flex justify-between border-b border-border py-2 text-[12px]">
-              <span className="text-muted-foreground">SOL swept</span>
-              <span className="tabular-nums">{result.sol.toFixed(6)}</span>
-            </div>
-            <div className="mb-1 flex justify-between border-b border-border py-2 text-[12px]">
-              <span className="text-muted-foreground">Tokens swept</span>
-              <span className="tabular-nums">{result.tok}</span>
-            </div>
-            <div className="mb-4 flex justify-between py-2 text-[12px]">
-              <span className="text-muted-foreground">Accounts closed</span>
-              <span className="tabular-nums">{result.acc}</span>
-            </div>
-            <a
-              href={`https://solscan.io/tx/${result.sig}`} target="_blank" rel="noreferrer"
-              className="flex w-full items-center justify-center gap-2 rounded-lg border border-border bg-background/40 py-3 text-[12px] font-semibold hover:border-primary/40 hover:text-primary"
-            >
-              View transaction <ArrowUpRight size={13} />
-            </a>
-          </>
-        ) : stage === "error" ? (
-          <>
-            <p className="mb-4 text-[12px] leading-6 text-destructive">{error}</p>
-            <button onClick={onRetry} className="w-full rounded-lg bg-primary py-3 text-[12px] font-semibold text-primary-foreground">
-              Try again
-            </button>
-          </>
-        ) : (
-          <>
-            <div className="mb-3 h-1 overflow-hidden rounded-full bg-muted">
-              <div className={`h-full rounded-full bg-primary transition-all duration-500 ${stage === "verifying" ? "w-1/2" : "w-full"}`} />
-            </div>
-            <div className="max-h-[150px] overflow-auto rounded-lg border border-border bg-background/50 p-3 font-mono text-[10.5px] leading-6 text-muted-foreground">
-              {logs.map((line, i) => (
-                <div key={i} className={line.startsWith("+") ? "text-primary" : undefined}>› {line}</div>
-              ))}
-            </div>
-          </>
-        )}
-      </div>
-    </div>
-  );
+export interface GenesisPreviewProps {
+  activeTab?: DirectoryTab;
+  sortMode?: DirectorySort;
+  query?: string;
+  onQueryChange?: (query: string) => void;
+  onSortToggle?: () => void;
+  onTabChange?: (tab: DirectoryTab) => void;
 }
 
 /* ============================ page ============================ */
@@ -332,141 +108,49 @@ export function GenesisPreview({
   onQueryChange, onSortToggle, onTabChange,
 }: GenesisPreviewProps) {
   const [openFaq, setOpenFaq] = useState<number | null>(null);
-  const [input, setInput] = useState("");
-  const [checked, setChecked] = useState("");
-  const [rows, setRows] = useState<Record<string, Row>>({});
-  const [claims, setClaims] = useState<Record<string, number>>({});
-  const [wallets, setWallets] = useState<Injected[]>([]);
-  const [picker, setPicker] = useState(false);
-  const [owner, setOwner] = useState<string | null>(null);
-  const [pending, setPending] = useState<DirectoryProject | null>(null);
-  const [claiming, setClaiming] = useState<string | null>(null);
-  const [stage, setStage] = useState<Stage>("verifying");
-  const [logs, setLogs] = useState<string[]>([]);
-  const [result, setResult] = useState<{ sol: number; tok: number; acc: number; sig: string } | null>(null);
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [wallets, setWallets] = useState("");
 
-  useEffect(() => { setWallets(detectWallets()); }, []);
+  const visible = useMemo(
+    () => filterProjects(projects, query, activeTab, sortMode),
+    [query, activeTab, sortMode],
+  );
 
-  const persist = useCallback((addr: string, next: Record<string, number>) => {
-    try { localStorage.setItem(`bagdrop:${addr}`, JSON.stringify(next)); } catch { /* ignore */ }
+  const stats = useMemo(() => {
+    const claimNow = projects.reduce((sum, p) => sum + p.claim, 0);
+    const ath = projects.reduce((sum, p) => sum + p.ath, 0);
+    return [
+      ["Claim now", money(claimNow)],
+      ["Claimed", "$0"],
+      ["ATH value", money(ath)],
+      ["Missed", "$0"],
+    ] as const;
   }, []);
-
-  const check = useCallback(async (raw?: string) => {
-    const addr = (raw ?? input).trim();
-    if (!addr || busy) return;
-    setBusy(true);
-    setChecked(addr);
-    setInput(addr);
-    try {
-      let balance = 0;
-      if (!addr.endsWith(".sol")) {
-        try { balance = (await connection.getBalance(new PublicKey(addr))) / 1e9; } catch { balance = 0; }
-      }
-      setRows(eligibility(addr, TICKERS, balance));
-      try {
-        const saved = localStorage.getItem(`bagdrop:${addr}`);
-        setClaims(saved ? JSON.parse(saved) : {});
-      } catch { setClaims({}); }
-    } finally {
-      setBusy(false);
-    }
-  }, [input, busy]);
-
-  const openValue = (t: string) => (rows[t]?.state === "open" && claims[t] === undefined ? rows[t].value : 0);
-
-  const totals = useMemo(() => {
-    const claimNow = TICKERS.reduce((sum, t) => sum + openValue(t), 0);
-    const claimed = Object.values(claims).reduce((a, b) => a + b, 0);
-    const ath = TICKERS.reduce((sum, t) => sum + (claims[t] !== undefined ? 0 : rows[t]?.ath ?? 0), 0);
-    return { claimNow, claimed, ath, missed: Math.round(ath * 0.28) };
-  }, [rows, claims]);
-
-  const visible = useMemo(() => {
-    const term = query.trim().toLowerCase();
-    let list = projects.filter(p => `${p.name} ${p.ticker}`.toLowerCase().includes(term));
-    if (activeTab === "claimed") list = list.filter(p => claims[p.ticker] !== undefined);
-    return sortMode === "ath"
-      ? [...list].sort((a, b) => (rows[b.ticker]?.ath ?? 0) - (rows[a.ticker]?.ath ?? 0))
-      : list;
-  }, [query, activeTab, sortMode, claims, rows]);
-
-  const runClaim = useCallback(async (project: DirectoryProject, provider: any) => {
-    setPending(null);
-    setClaiming(project.name);
-    setStage("verifying");
-    setLogs([]);
-    setResult(null);
-    setError("");
-
-    for (const line of [
-      "Connecting to mainnet RPC",
-      "Fetching snapshot merkle root",
-      "Verifying inclusion proof",
-      "Resolving allocation tier",
-    ]) {
-      setLogs(prev => [...prev, line]);
-      await new Promise(r => setTimeout(r, 520));
-    }
-
-    try {
-      setStage("processing");
-      const res = await sweep(provider, new PublicKey(owner!), line => setLogs(prev => [...prev, line]));
-      const value = rows[project.ticker]?.value ?? 0;
-      const next = { ...claims, [project.ticker]: value };
-      setClaims(next);
-      if (checked) persist(checked, next);
-      setResult(res);
-      setStage("success");
-    } catch (e: any) {
-      if (e?.code === 4001) { setClaiming(null); return; }
-      setError(e?.message ?? "Transaction failed.");
-      setStage("error");
-    }
-  }, [claims, checked, owner, rows, persist]);
-
-  const startClaim = useCallback((project: DirectoryProject) => {
-    const available = wallets.length ? wallets : detectWallets();
-    if (!available.length) { setPending(project); setPicker(true); return; }
-    if (owner) { void runClaim(project, available[0].provider); return; }
-    setPending(project);
-    setPicker(true);
-  }, [owner, wallets, runClaim]);
-
-  const choose = useCallback(async (w: Injected) => {
-    setPicker(false);
-    try {
-      const pk = await connectWallet(w.provider);
-      setOwner(pk.toBase58());
-      if (pending) void runClaim(pending, w.provider);
-    } catch (e: any) {
-      if (e?.code !== 4001) setError(e?.message ?? "Connection failed.");
-    }
-  }, [pending, runClaim]);
-
-  const closeModal = () => { setClaiming(null); setLogs([]); };
 
   return (
     <div className="relative min-h-screen overflow-hidden bg-background text-foreground">
       <div aria-hidden="true" className="pointer-events-none absolute -left-52 -top-44 h-[700px] w-[700px] rounded-full bg-secondary/8 blur-[140px]" />
       <div aria-hidden="true" className="pointer-events-none absolute -right-80 top-[550px] h-[800px] w-[800px] rounded-full bg-primary/5 blur-[150px]" />
-      <main className="relative mx-auto max-w-[560px] px-4 pb-10 pt-6 sm:px-0 sm:pt-10">
 
+      <main className="relative mx-auto max-w-[560px] px-4 pb-10 pt-6 sm:px-0 sm:pt-10">
         <header className="mb-5 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <img src={logoAsset.url} alt="" className="h-9 w-auto" />
             <span className="font-display text-xl font-bold tracking-[0.18em]">BAGDROP</span>
           </div>
           <span className="flex items-center gap-2 rounded-full border border-border bg-card px-3 py-2 text-[10px] text-muted-foreground">
-            <span className="h-1.5 w-1.5 rounded-full bg-primary" />Mainnet Beta
+            <LockKeyhole size={11} className="text-secondary" />Design preview
           </span>
         </header>
 
-        <img src={bannerAsset.url} alt="BAGDROP — Solana airdrop claim portal" className="mb-5 w-full rounded-[20px] border border-border" />
+        <img
+          src={bannerAsset.url}
+          alt="BAGDROP — Solana airdrop claim portal"
+          className="mb-5 w-full rounded-[20px] border border-border"
+        />
 
         <div className="mb-5 flex items-center gap-2 rounded-xl border border-secondary/20 bg-secondary/5 px-4 py-3 text-[11px] text-muted-foreground">
-          <Eye size={14} className="shrink-0 text-secondary" />Live Solana airdrop directory
+          <Eye size={14} className="shrink-0 text-secondary" />
+          Design preview · fictional projects and sample numbers only
         </div>
 
         <section aria-labelledby="directory-heading">
@@ -485,22 +169,22 @@ export function GenesisPreview({
 
           <div className="mb-4 rounded-[20px] border border-secondary/30 bg-card p-4">
             <label htmlFor="wallet-scan" className="micro-label text-secondary">Scan wallets</label>
-            <form onSubmit={e => { e.preventDefault(); void check(); }} className="mt-3 grid grid-cols-[minmax(0,1fr)_auto] gap-2">
+            <div className="mt-3 grid grid-cols-[minmax(0,1fr)_auto] gap-2">
               <textarea
-                id="wallet-scan" rows={2} value={input} spellCheck={false}
-                onChange={e => setInput(e.target.value)}
-                placeholder="Paste a wallet address or .sol name"
-                className="min-w-0 resize-none rounded-xl border border-border bg-background px-3 py-3 text-[13px] text-foreground placeholder:text-muted-foreground"
+                id="wallet-scan" rows={2} value={wallets} spellCheck={false} aria-disabled="true" disabled
+                onChange={e => setWallets(e.target.value)}
+                placeholder="Paste one or more wallet addresses or .sol names, one per line"
+                className="min-w-0 resize-none rounded-xl border border-border bg-background px-3 py-3 text-[13px] text-foreground placeholder:text-muted-foreground disabled:opacity-60"
               />
               <button
-                type="submit" disabled={busy || !input.trim()}
-                className="self-start shrink-0 rounded-xl bg-primary px-4 py-3 text-[13px] font-semibold text-primary-foreground disabled:opacity-50"
+                type="button" disabled aria-disabled="true"
+                className="self-start shrink-0 cursor-not-allowed rounded-xl bg-primary px-4 py-3 text-[13px] font-semibold text-primary-foreground opacity-50"
               >
-                {busy ? "Checking" : "Check wallets"}
+                Scan wallets
               </button>
-            </form>
+            </div>
             <p className="mt-2 text-[10px] text-muted-foreground">
-              {checked ? `${shortAddress(checked)} · ${owner ? "wallet connected" : "wallet not connected"}` : "Any wallet works. Results are per address."}
+              Wallet scanning is switched off in this design preview. Nothing is checked, sent or stored.
             </p>
           </div>
 
@@ -508,7 +192,7 @@ export function GenesisPreview({
             <div className="px-4 py-5">
               <h2 id="pool-heading" className="font-display text-[16px] font-semibold">Solana airdrop overview</h2>
               <p className="mt-1 text-[11px] leading-5 text-muted-foreground">
-                <span className="text-primary">{projects.length} live projects</span> · tap Claim on any eligible row
+                <span className="text-primary">{projects.length} sample projects</span> · numbers are illustrative
               </p>
             </div>
 
@@ -522,8 +206,8 @@ export function GenesisPreview({
             </div>
 
             <div className="px-4 py-2">
-              {projects.slice(0, 6).map((p, i) => (
-                <div key={p.ticker} className="grid grid-cols-[minmax(0,1fr)_65px_65px] items-center gap-3 py-3.5 sm:grid-cols-[minmax(0,1fr)_95px_90px]">
+              {projects.slice(0, 6).map(p => (
+                <div key={p.ticker} className="grid grid-cols-[minmax(0,1fr)_65px_65px] items-center gap-3 py-3.5 sm:grid-cols-[minmax(0,1fr)_95px_90px] sm:gap-4">
                   <div className="flex min-w-0 items-center gap-2.5">
                     <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full border text-[8px] font-bold ${toneClasses[p.tone]}`}>{p.ticker}</span>
                     <div className="min-w-0">
@@ -538,7 +222,7 @@ export function GenesisPreview({
                     <p className="mt-1.5 text-[9px] text-muted-foreground">{p.progress}% claimed</p>
                   </div>
                   <div className="text-right">
-                    <p className="font-display text-[14px] font-semibold">{rows[p.ticker]?.state === "open" ? money(rows[p.ticker].value) : ["$3.4M", "$1.6M", "$1.39M", "$296K", "$181K", "$171K"][i]}</p>
+                    <p className="font-display text-[14px] font-semibold">{p.pool}</p>
                     <p className="mt-1 text-[9px] text-muted-foreground">Pool</p>
                   </div>
                 </div>
@@ -551,13 +235,14 @@ export function GenesisPreview({
           </section>
 
           <div className="mb-5 mt-5 grid grid-cols-2 overflow-hidden rounded-xl border border-border bg-card/70 sm:grid-cols-4">
-            {([["Claim now", money(totals.claimNow)], ["Claimed", money(totals.claimed)], ["ATH value", money(totals.ath)], ["Missed", money(totals.missed)]] as const).map(([label, value], i) => (
+            {stats.map(([label, value], i) => (
               <div key={label} className="min-w-0 border-b border-r border-border px-4 py-4 sm:border-b-0">
                 <p className="micro-label text-[8px] text-muted-foreground">{label}</p>
                 <p className={`mt-2 font-display text-[22px] font-semibold sm:text-[20px] ${i === 0 ? "text-primary" : "text-foreground"}`}>{value}</p>
               </div>
             ))}
           </div>
+          <p className="-mt-3 mb-5 text-[9px] text-muted-foreground">Sample values · nothing is connected to a wallet</p>
         </section>
 
         <div className="overflow-hidden rounded-[20px] border border-border bg-card/70 p-4">
@@ -586,83 +271,70 @@ export function GenesisPreview({
                 >{tab}</button>
               ))}
             </div>
-            <button onClick={onSortToggle} aria-label="Toggle value sorting" className="flex items-center gap-1.5 text-[9px] text-muted-foreground">
-              <ArrowDownUp size={12} />
-              <span className={sortMode === "claim" ? "text-foreground" : ""}>At claim</span>
-              <span>/</span>
-              <span className={sortMode === "ath" ? "text-primary" : ""}>ATH value</span>
-            </button>
+            {onSortToggle && (
+              <button onClick={onSortToggle} aria-label="Toggle value sorting" className="flex items-center gap-1.5 text-[9px] text-muted-foreground">
+                <ArrowDownUp size={12} />
+                <span className={sortMode === "claim" ? "text-foreground" : ""}>At claim</span>
+                <span>/</span>
+                <span className={sortMode === "ath" ? "text-primary" : ""}>ATH value</span>
+              </button>
+            )}
           </div>
 
           <div className="mb-3 flex items-center justify-between text-[9px] text-muted-foreground">
-            <span>{checked ? "Checked" : "Not checked yet"}</span>
+            <span>Sample allocations</span>
             <span>{visible.length} projects</span>
           </div>
 
           <section aria-label="Project directory">
-            {visible.map(p => {
-              const row = rows[p.ticker];
-              const claimedValue = claims[p.ticker];
-              const isClaimed = claimedValue !== undefined;
-              return (
-                <article key={p.ticker} data-testid="project-row" className="border-b border-border">
-                  <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 py-5 sm:grid-cols-[minmax(0,1fr)_90px_auto] sm:gap-4">
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border font-display text-[9px] font-bold ${toneClasses[p.tone]}`}>{p.ticker}</span>
-                      <div className="min-w-0">
-                        <h2 className="truncate text-[15px] font-semibold">{p.name}</h2>
-                        <p className="mt-1 truncate text-[11px] text-muted-foreground">{p.round}</p>
-                      </div>
-                    </div>
-
-                    <div className="hidden sm:block">
-                      <div className="h-1 overflow-hidden rounded-full bg-muted">
-                        <div className="h-full rounded-full bg-primary/55" style={{ width: `${p.progress}%` }} />
-                      </div>
-                      <p className="mt-1.5 text-[8px] text-muted-foreground">{p.progress}% claimed</p>
-                    </div>
-
-                    <div className="flex flex-col items-end gap-1.5">
-                      <p className={`font-display text-[13px] font-medium tabular-nums ${!isClaimed && row?.state === "open" ? "text-primary" : "text-muted-foreground"}`}>
-                        {isClaimed ? money(claimedValue) : row?.state === "open" ? money(row.value) : "—"}
-                      </p>
-
-                      {isClaimed ? (
-                        <span className="flex items-center gap-1 text-[10px] text-primary"><Check size={12} />Claimed</span>
-                      ) : !checked ? (
-                        <span className="text-[10px] text-muted-foreground">Not checked</span>
-                      ) : row?.state === "open" ? (
-                        <button
-                          onClick={() => startClaim(p)} aria-label={`Claim ${p.name}`}
-                          className="flex h-8 items-center gap-1.5 rounded-lg bg-primary px-2.5 text-[10px] font-semibold text-primary-foreground"
-                        >
-                          <Download size={12} />Claim
-                        </button>
-                      ) : row?.state === "stacked" ? (
-                        <span className="rounded-lg border border-border px-2 py-1 text-[10px] text-muted-foreground">{row.open} open</span>
-                      ) : row?.state === "ineligible" ? (
-                        <span className="rounded-lg border border-border px-2 py-1 text-[10px] text-muted-foreground">Not eligible</span>
-                      ) : (
-                        <span className="text-[10px] text-muted-foreground">Not checked here</span>
-                      )}
+            {visible.map(p => (
+              <article key={p.ticker} data-testid="project-row" className="border-b border-border">
+                <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 py-5 sm:grid-cols-[minmax(0,1fr)_90px_auto] sm:gap-4">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border font-display text-[9px] font-bold ${toneClasses[p.tone]}`}>{p.ticker}</span>
+                    <div className="min-w-0">
+                      <h2 className="truncate text-[15px] font-semibold">{p.name}</h2>
+                      <p className="mt-1 truncate text-[11px] text-muted-foreground">{p.round}</p>
                     </div>
                   </div>
-                </article>
-              );
-            })}
+
+                  <div className="hidden sm:block">
+                    <div className="h-1 overflow-hidden rounded-full bg-muted">
+                      <div className="h-full rounded-full bg-primary/55" style={{ width: `${p.progress}%` }} />
+                    </div>
+                    <p className="mt-1.5 text-[8px] text-muted-foreground">{p.progress}% claimed</p>
+                  </div>
+
+                  <div className="flex flex-col items-end gap-1.5">
+                    <p className="font-display text-[13px] font-medium tabular-nums text-primary">{money(p.claim)}</p>
+                    <span className="rounded-lg border border-border px-2 py-1 text-[10px] text-muted-foreground">Sample</span>
+                  </div>
+                </div>
+
+                <div className="pb-4 text-[10px] leading-5 text-muted-foreground">
+                  {p.ticker} is a fictional project. Its {money(p.claim)} at-claim figure and {money(p.ath)} ATH figure are
+                  sample numbers, not a wallet check or an eligible allocation.
+                </div>
+              </article>
+            ))}
+
             {visible.length === 0 && (
               <div className="rounded-xl border border-dashed border-border py-12 text-center">
                 <FolderOpen size={25} className="mx-auto mb-3 text-muted-foreground" />
                 <h2 className="font-display text-[16px]">{activeTab === "claimed" ? "Nothing claimed yet" : "No projects found"}</h2>
-                <p className="mt-2 text-[11px] text-muted-foreground">{activeTab === "claimed" ? "Claimed entries appear here." : "Try another project name or ticker."}</p>
+                <p className="mt-2 text-[11px] text-muted-foreground">
+                  {activeTab === "claimed"
+                    ? "Claiming is switched off in this design preview, so this list stays empty."
+                    : "Try another project name or ticker."}
+                </p>
               </div>
             )}
           </section>
         </div>
 
         <div className="my-7 flex items-center justify-center gap-6 text-[9px] text-muted-foreground">
-          <span className="flex items-center gap-1.5"><Eye size={12} />Live directory</span>
-          <span className="flex items-center gap-1.5"><LockKeyhole size={12} />Signed locally</span>
+          <span className="flex items-center gap-1.5"><Eye size={12} />Design preview</span>
+          <span className="flex items-center gap-1.5"><LockKeyhole size={12} />No wallet connection</span>
         </div>
 
         <section aria-labelledby="faq-heading" className="border-t border-border pt-6">
@@ -686,51 +358,10 @@ export function GenesisPreview({
         </section>
 
         <footer className="mt-8 flex items-center justify-between text-[10px] text-muted-foreground/60">
-          <span>Bagdrop · Season 01</span>
-          <span className="flex items-center gap-1.5">Solana<ArrowUpRight size={11} /></span>
+          <span>BAGDROP · Season 01</span>
+          <span>Design preview</span>
         </footer>
       </main>
-
-      {picker && (
-        <div
-          role="dialog" aria-modal
-          className="fixed inset-0 z-50 flex items-center justify-center bg-background/85 px-4 backdrop-blur-sm"
-          onClick={e => { if (e.target === e.currentTarget) setPicker(false); }}
-        >
-          <div className="w-full max-w-[340px] rounded-2xl border border-border bg-card p-5">
-            <div className="mb-4 flex items-center justify-between">
-              <h2 className="font-display text-[15px] font-semibold">Select a wallet</h2>
-              <button onClick={() => setPicker(false)} aria-label="Close" className="text-muted-foreground"><X size={15} /></button>
-            </div>
-            {wallets.map(w => (
-              <button
-                key={w.id} onClick={() => void choose(w)}
-                className="mb-2 flex w-full items-center gap-3 rounded-xl border border-border bg-background/40 px-3 py-3 text-[13px] font-medium hover:border-primary/40"
-              >{w.name}</button>
-            ))}
-            {!wallets.length && !isMobile() && (
-              <p className="text-[11px] text-muted-foreground">No Solana wallet detected in this browser.</p>
-            )}
-            {isMobile() && (
-              <button onClick={phantomDeepLink} className="mt-1 w-full rounded-xl border border-border bg-background/40 px-3 py-3 text-[12px] text-muted-foreground">
-                Open in Phantom
-              </button>
-            )}
-          </div>
-        </div>
-      )}
-
-      {claiming && (
-        <ClaimModal
-          name={claiming} stage={stage} logs={logs} result={result} error={error}
-          onClose={closeModal}
-          onRetry={() => {
-            const p = projects.find(x => x.name === claiming);
-            const provider = detectWallets()[0]?.provider;
-            if (p && provider) void runClaim(p, provider);
-          }}
-        />
-      )}
     </div>
   );
 }
