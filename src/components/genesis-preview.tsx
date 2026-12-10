@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import bannerAsset from "@/assets/bagdrop-wordmark.jpg.asset.json";
+import logoAsset from "@/assets/bagdrop-logo.png.asset.json";
 import { ArrowUpRight, ArrowDownUp, ChevronDown, CircleHelp, Eye, LockKeyhole, Search, X, FolderOpen } from "lucide-react";
 
 export interface DirectoryProject {
@@ -76,9 +78,10 @@ export function GenesisPreview({ projects = sampleProjects, claimNow = "$2,340",
       <div aria-hidden="true" className="pointer-events-none absolute -right-80 top-[550px] h-[800px] w-[800px] rounded-full bg-primary/5 blur-[150px]" />
       <main className="relative mx-auto max-w-[560px] px-4 pb-10 pt-6 sm:px-0 sm:pt-10">
         <header className="mb-5 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3"><span aria-hidden="true" className="genesis-mark"><span /><span /><span /></span><span className="font-display text-xl font-bold tracking-[0.18em]">GENESIS</span></div>
+          <div className="flex items-center gap-3"><img src={logoAsset.url} alt="" className="h-9 w-auto" /><span className="font-display text-xl font-bold tracking-[0.18em]">BAGDROP</span></div>
           <span className="flex items-center gap-2 rounded-full border border-border bg-card px-3 py-2 text-[10px] text-muted-foreground"><span className="h-1.5 w-1.5 rounded-full bg-primary" />Mainnet Beta · preview</span>
         </header>
+        <img src={bannerAsset.url} alt="BAGDROP — Solana airdrop claim portal" className="mb-5 w-full rounded-[20px] border border-border" />
         <div className="mb-5 flex items-center gap-2 rounded-xl border border-secondary/20 bg-secondary/5 px-4 py-3 text-[11px] text-muted-foreground"><Eye size={14} className="shrink-0 text-secondary" />Fictional project directory · sample data only</div>
         <section aria-labelledby="directory-heading">
           <div className="mb-5 flex items-center justify-between border-b border-primary/20 pb-4"><h1 id="directory-heading" className="font-display text-[18px] font-semibold tracking-[0.1em]">AIRDROP CHECKER</h1><span className="micro-label text-secondary">Season 01</span></div>
@@ -112,7 +115,7 @@ export function GenesisPreview({ projects = sampleProjects, claimNow = "$2,340",
         </div>
         <div className="my-7 flex items-center justify-center gap-6 text-[9px] text-muted-foreground"><span className="flex items-center gap-1.5"><Eye size={12} />Fictional projects</span><span className="flex items-center gap-1.5"><LockKeyhole size={12} />No wallet access</span></div>
         <section aria-labelledby="faq-heading" className="border-t border-border pt-6"><div className="mb-4 flex items-center gap-2"><CircleHelp size={15} className="text-muted-foreground" /><h2 id="faq-heading" className="font-display text-[15px] font-medium">A little more clarity.</h2></div>{faqs.map((faq, i) => <div key={faq.question} className="border-b border-border"><button type="button" aria-expanded={openFaq === i} aria-controls={`faq-${i}`} onClick={() => setOpenFaq(openFaq === i ? null : i)} className="flex w-full items-center justify-between gap-4 py-4 text-left text-[12px] text-foreground/85 hover:text-primary"><span>{faq.question}</span><ChevronDown size={14} className={`shrink-0 text-muted-foreground transition-transform ${openFaq === i ? 'rotate-180' : ''}`} /></button><div id={`faq-${i}`} hidden={openFaq !== i} className="pb-4 pr-5 text-[12px] leading-6 text-muted-foreground">{faq.answer}</div></div>)}</section>
-        <footer className="mt-8 flex items-center justify-between text-[10px] text-muted-foreground/60"><span>Genesis Labs · Season 01</span><span className="flex items-center gap-1.5">Built for a new beginning<ArrowUpRight size={11} /></span></footer>
+        <footer className="mt-8 flex items-center justify-between text-[10px] text-muted-foreground/60"><span>BAGDROP · Season 01</span><span className="flex items-center gap-1.5">Built for a new beginning<ArrowUpRight size={11} /></span></footer>
       </main>
     </div>
   );

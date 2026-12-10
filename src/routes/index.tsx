@@ -11,9 +11,9 @@ export const Route = createFileRoute("/")({
     sort: z.string().default("claim").catch("claim"),
   }),
   head: () => ({ meta: [
-    { title: "GENESIS · Project Directory Preview" },
-    { name: "description", content: "Browse 16 fictional projects in the GENESIS directory concept. Sample data only; no wallet checks or transactions." },
-    { property: "og:title", content: "GENESIS · Project Directory Preview" },
+    { title: "BAGDROP · Project Directory Preview" },
+    { name: "description", content: "Browse 16 fictional projects in the BAGDROP directory concept. Sample data only; no wallet checks or transactions." },
+    { property: "og:title", content: "BAGDROP · Project Directory Preview" },
     { property: "og:description", content: "A fictional project directory with searchable sample data. No wallet connection or claims." },
     { property: "og:type", content: "website" },
     { name: "twitter:card", content: "summary" },
